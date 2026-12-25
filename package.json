@@ -10,6 +10,7 @@
     "dev": "nodemon src/server.js",
     "db:setup": "node src/db/setup.js",
     "dashboard:user": "node src/db/dashboardUser.js",
+    "fake-api": "node src/dev/fakeNotificationApi.js",
     "test": "node --test"
   },
   "dependencies": {

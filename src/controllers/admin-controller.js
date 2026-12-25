@@ -1,5 +1,6 @@
 import { UniqueConstraintError } from 'sequelize';
 import DashboardUser, { DASHBOARD_ROLES } from '../models/DashboardUser.js';
+import { SELLER_ROLES } from '../services/commissionRules.js';
 import { getAnalytics, listAgents, listSales, listStores, parseRange } from '../services/adminService.js';
 import {
   USERNAME_RE, login, passwordProblem, setPassword, signDashboardToken, temporaryPassword, verifyPassword,
@@ -81,9 +82,11 @@ export const getAdminStores = async (_req, res) => {
 };
 
 export const getAdminAgents = async (req, res) => {
+  const { role } = req.query;
+  if (role && ![...SELLER_ROLES, 'none'].includes(role)) return res.status(400).json({ success: false, message: 'Unknown role.' });
   const page = toInt(req.query.page, 1, 100000);
   const size = toInt(req.query.size, 20, maxPageSize(req.dashboardUser.role));
-  const { total, agents } = await listAgents({ search: cleanText(req.query.search), page, size });
+  const { total, agents } = await listAgents({ search: cleanText(req.query.search), role, page, size });
   res.set('Cache-Control', 'no-store');
   res.json({ success: true, data: { page, size, total, agents } });
 };

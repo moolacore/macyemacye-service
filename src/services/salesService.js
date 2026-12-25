@@ -4,6 +4,7 @@ import config from '../config/index.js';
 import Sale from '../models/Sale.js';
 import Commission from '../models/Commission.js';
 import { syncCommissions } from './commissionService.js';
+import { queueNotifications } from './notificationService.js';
 import { mapSale } from './saleMapper.js';
 
 const { baseUrl, salesKey, useMock } = config.intelligra;
@@ -35,6 +36,7 @@ export const syncSales = async () => {
     await Sale.bulkCreate(rows, { updateOnDuplicate });
   }
   await syncCommissions();
+  await queueNotifications();
   return rows.length;
 };
 

@@ -3,6 +3,7 @@ import config from '../config/index.js';
 import logger from '../utils/logger.js';
 import SyncRun from '../models/SyncRun.js';
 import { syncSales } from '../services/salesService.js';
+import { sendNotifications } from '../services/notificationService.js';
 import { logStep } from '../services/stepLogService.js';
 
 let running = false;
@@ -25,6 +26,13 @@ const run = async () => {
     result.status = 'failed';
     result.errorMessage = String(shortError(error)).slice(0, 500);
     await logStep({ step: 'sync_failed', status: 'failed', detail: { isMock: result.isMock, error: result.errorMessage } });
+  }
+  // On its own, so sales already saved are sent even when Intelligra is down.
+  try {
+    const { sent, failed } = await sendNotifications();
+    if (sent || failed) await logStep({ step: 'notifications_sent', status: failed ? 'failed' : 'ok', detail: { sent, failed } });
+  } catch (error) {
+    logger.error('Could not send notifications', { error: shortError(error) });
   }
   try {
     await SyncRun.create({ ...result, finishedAt: new Date() });

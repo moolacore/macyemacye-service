@@ -2,6 +2,7 @@ import { QueryTypes } from 'sequelize';
 import sequelize from '../db/config.js';
 import config from '../config/index.js';
 import SyncRun from '../models/SyncRun.js';
+import { utcSql } from '../utils/request.js';
 
 const { useMock } = config.intelligra;
 // Sales times are stored in UTC; days and ranges are counted in Kigali time.
@@ -9,7 +10,7 @@ const KIGALI_OFFSET = '+02:00';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-const kigaliDay = (date) => new Date(date.getTime() + 2 * 60 * 60 * 1000).toISOString().slice(0, 10);
+export const kigaliDay = (date) => new Date(date.getTime() + 2 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
 // from/to are Kigali dates (YYYY-MM-DD), both included. Default: the last 30 days.
 export const parseRange = ({ from, to } = {}) => {
@@ -44,10 +45,11 @@ const toSummary = (row) => ({
 });
 
 export const getAnalytics = async (range) => {
-  const r = { isMock: useMock, start: range.start, end: range.end, limit: 10 };
+  const r = { isMock: useMock, start: utcSql(range.start), end: utcSql(range.end), limit: 10 };
   // The period of the same length just before this one, for comparison.
   const length = range.end.getTime() - range.start.getTime();
-  const prev = { isMock: useMock, start: new Date(range.start.getTime() - length), end: range.start };
+  const prevStart = new Date(range.start.getTime() - length);
+  const prev = { isMock: useMock, start: utcSql(prevStart), end: r.start };
   const [[summary], [previous], trend, topAgents, topStores, devices, plans, recent, lastSuccess, lastRun] = await Promise.all([
     query(SUMMARY_SQL, r),
     query(SUMMARY_SQL, prev),
@@ -86,7 +88,7 @@ export const getAnalytics = async (range) => {
     range: { from: range.from, to: range.to },
     summary: toSummary(summary),
     previous: {
-      from: kigaliDay(prev.start),
+      from: kigaliDay(prevStart),
       to: kigaliDay(new Date(range.start.getTime() - DAY_MS)),
       ...toSummary(previous),
     },
@@ -109,7 +111,7 @@ export const getAnalytics = async (range) => {
 // All sales, newest first. The customer's national ID is left out on purpose.
 export const listSales = async (range, { agentId, store, search, page, size }) => {
   const where = [RANGE_WHERE];
-  const r = { isMock: useMock, start: range.start, end: range.end, limit: size, offset: (page - 1) * size };
+  const r = { isMock: useMock, start: utcSql(range.start), end: utcSql(range.end), limit: size, offset: (page - 1) * size };
   if (agentId) { where.push('s.agentId = :agentId'); r.agentId = agentId; }
   if (store) { where.push('s.storeName = :store'); r.store = store; }
   if (search) {
@@ -134,26 +136,32 @@ export const listStores = async () =>
   (await query('SELECT DISTINCT storeName FROM macyemacye_sales WHERE isMock = :isMock AND storeName IS NOT NULL ORDER BY storeName', { isMock: useMock }))
     .map((s) => s.storeName);
 
-// Every agent who has opened Macye Macye or has a sale, with all-time figures.
-export const listAgents = async ({ search, page, size }) => {
+// Everyone who has opened Macye Macye, has a sale or has a team entry, with all-time figures.
+// role: agent, champion or tc today. none: has sales but no role yet, so no champion or TC is paid.
+export const listAgents = async ({ search, role, page, size }) => {
   const r = { isMock: useMock, limit: size, offset: (page - 1) * size };
-  let filter = '';
+  const where = [];
+  if (role === 'none') where.push('t.id IS NULL AND s.sales > 0');
+  else if (role) { where.push('t.role = :role'); r.role = role; }
   if (search) {
-    filter = 'WHERE CAST(ids.agentId AS CHAR) = :exact OR a.name LIKE :search OR a.username LIKE :search';
+    where.push('(CAST(ids.agentId AS CHAR) = :exact OR a.name LIKE :search OR a.username LIKE :search)');
     r.exact = search;
     r.search = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
   }
   const from = `FROM (SELECT agentId FROM macyemacye_agents
-                     UNION SELECT agentId FROM macyemacye_sales WHERE isMock = :isMock AND agentId IS NOT NULL) ids
+                     UNION SELECT agentId FROM macyemacye_sales WHERE isMock = :isMock AND agentId IS NOT NULL
+                     UNION SELECT userId FROM macyemacye_seller_teams) ids
+    LEFT JOIN macyemacye_seller_teams t ON t.id = (SELECT x.id FROM macyemacye_seller_teams x
+      WHERE x.userId = ids.agentId AND x.fromDate <= DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 2 HOUR)) ORDER BY x.fromDate DESC LIMIT 1)
     LEFT JOIN macyemacye_agents a ON a.agentId = ids.agentId
     LEFT JOIN (SELECT agentId, COUNT(*) sales, COALESCE(SUM(downPayment),0) + COALESCE(SUM(loanAmount),0) value,
                       COUNT(DISTINCT msisdn) customers, MAX(onboardDate) lastSaleAt
                FROM macyemacye_sales WHERE isMock = :isMock GROUP BY agentId) s ON s.agentId = ids.agentId
     LEFT JOIN (SELECT agentId, COUNT(*) signIns FROM macyemacye_sign_ins GROUP BY agentId) si ON si.agentId = ids.agentId
-    ${filter}`;
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''}`;
   const [[{ total }], rows] = await Promise.all([
     query(`SELECT COUNT(*) total ${from}`, r),
-    query(`SELECT ids.agentId, a.name, a.username, a.agentCategory, a.lastSignInAt, COALESCE(si.signIns,0) signIns,
+    query(`SELECT ids.agentId, a.name, a.username, a.agentCategory, t.role, t.championId, t.tcId, t.fromDate teamFrom, a.lastSignInAt, COALESCE(si.signIns,0) signIns,
              COALESCE(s.sales,0) sales, COALESCE(s.customers,0) customers, COALESCE(s.value,0) value, s.lastSaleAt
            ${from} ORDER BY value DESC, ids.agentId LIMIT :limit OFFSET :offset`, r),
   ]);

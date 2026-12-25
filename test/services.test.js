@@ -70,14 +70,34 @@ test('dashboard passwords: hashed with a salt, checked, and rules applied', asyn
   assert.equal(passwordProblem(temporaryPassword()) === null || /letters and numbers/.test(passwordProblem(temporaryPassword())), true);
 });
 
-test('commission rates: 0 to 100, 2 decimals, at most 100 together', async () => {
-  const { rateProblem } = await import('../src/services/commissionService.js');
-  assert.equal(rateProblem(5, 5), null);
-  assert.equal(rateProblem(7.25, 0), null);
-  assert.match(rateProblem(-1, 5), /0 to 100/);
-  assert.match(rateProblem('5', 5), /0 to 100/);
-  assert.match(rateProblem(5.555, 5), /2 decimals/);
-  assert.match(rateProblem(60, 41), /100%/);
+test('commission rules: amounts must fit in what DDIN receives', async () => {
+  const { ruleProblem } = await import('../src/services/commissionRules.js');
+  const rule = {
+    device: 'RIMO Plus', fromDate: '2026-12-01', isActive: true, tierLimit: 5000, tierMode: 'all', volumeGroup: 'RIMO Plus',
+    ddinUpTo: 23010, ddinAbove: 26550, sellerAmount: 10000, championAmount: 3000, tcAmount: 2000, tcOnChampionSale: 0,
+  };
+  assert.equal(ruleProblem(rule), null);
+  assert.match(ruleProblem({ ...rule, sellerAmount: 19000 }), /more than DDIN receives/);
+  assert.match(ruleProblem({ ...rule, tcOnChampionSale: 14000 }), /more than DDIN receives/);
+  assert.match(ruleProblem({ ...rule, sellerAmount: '10000' }), /sellerAmount/);
+  assert.match(ruleProblem({ ...rule, tcAmount: undefined }), /tcAmount/);
+  assert.match(ruleProblem({ ...rule, tierMode: 'some' }), /tierMode/);
+  assert.match(ruleProblem({ ...rule, device: '' }), /device name/);
+  assert.match(ruleProblem({ ...rule, fromDate: '2026-02-30' }), /fromDate/);
+});
+
+test('seller teams: only agents have a champion, a TC has no TC, all different people', async () => {
+  const { teamProblem } = await import('../src/services/commissionRules.js');
+  const team = { userId: 4, role: 'agent', championId: 5, tcId: 6, fromDate: '2026-12-01' };
+  assert.equal(teamProblem(team), null);
+  assert.equal(teamProblem({ ...team, championId: null }), null);
+  assert.match(teamProblem({ ...team, role: 'champion' }), /Only an agent/);
+  assert.equal(teamProblem({ ...team, role: 'champion', championId: null }), null);
+  assert.match(teamProblem({ ...team, role: 'tc', championId: null }), /TC cannot/);
+  assert.match(teamProblem({ ...team, tcId: 5 }), /different people/);
+  assert.match(teamProblem({ ...team, championId: 4 }), /different people/);
+  assert.match(teamProblem({ ...team, role: 'boss' }), /Role must be/);
+  assert.match(teamProblem({ ...team, fromDate: '2026-02-30' }), /fromDate/);
 });
 
 test('commission status changes follow the payment rules', async () => {
@@ -92,4 +112,58 @@ test('commission status changes follow the payment rules', async () => {
   assert.match(statusProblem({ status: 'paid', agentId: 4 }, 'unpaid', { role: 'finance', note: 'x' }), /Only an admin/);
   assert.match(statusProblem({ status: 'paid', agentId: 4 }, 'unpaid', { role: 'admin', note: '' }), /reason/);
   assert.equal(statusProblem({ status: 'paid', agentId: 4 }, 'unpaid', { role: 'admin', note: 'wrong agent' }), null);
+});
+
+test('sale notification: has the agent and the sale, never the national ID', async () => {
+  const { buildPayload } = await import('../src/services/notificationService.js');
+  const p = buildPayload({ id: 9, attempts: 1, saleId: 3, agentId: 4, agentName: null, repName: 'REP', nationalId: 'secret', downPayment: '100.50', loanAmount: null });
+  assert.deepEqual([p.notificationId, p.attempt, p.agent.id, p.agent.name, p.sale.id], [9, 2, 4, 'REP', 3]);
+  assert.deepEqual([p.sale.downPayment, p.sale.loanAmount], [100.5, null]);
+  assert.equal(p.agent.username, 'agent-4');
+  assert.equal(buildPayload({ agentId: 4, agentUsername: 'jane' }).agent.username, 'jane');
+  assert.ok(!JSON.stringify(p).includes('secret'));
+  // The docs given to the third party list exactly these fields.
+  const { thirdPartySchemas } = await import('../src/docs/thirdParty.js');
+  const { properties } = thirdPartySchemas.SaleNotificationBody;
+  assert.deepEqual(Object.keys(properties), Object.keys(p));
+  for (const part of ['agent', 'customer', 'sale']) assert.deepEqual(Object.keys(properties[part].properties), Object.keys(p[part]));
+});
+
+test('sale notification: signs the timestamp and body, and never sends the secret', async () => {
+  const { signedHeaders } = await import('../src/services/notificationService.js');
+  const h = signedHeaders('{"a":1}', 'top-secret', new Date(1700000000999));
+  assert.equal(h['X-Phone-Timestamp'], '1700000000');
+  // printf '%s' '1700000000.{"a":1}' | openssl dgst -sha256 -hmac 'top-secret'
+  assert.equal(h['X-Phone-Signature'], 'sha256=d2025794836f47aaa594a141e200ddfcf1ac5c703eeec4de43cd38a72262c5f3');
+  assert.ok(!JSON.stringify(h).includes('top-secret'));
+  assert.deepEqual(signedHeaders('{}', ''), { 'Content-Type': 'application/json' });
+});
+
+test('sale notification: keeps the reason, hides numbers, and remembers an unregistered phone', async () => {
+  const { describeFailure } = await import('../src/services/notificationService.js');
+  const answer = (status, data) => ({ response: { status, data } });
+  const rejected = describeFailure(answer(404, { status: 'REJECTED', error: 'No registered phone matches sale.imei.' }));
+  assert.equal(rejected, 'Phone not registered. The API answered 404: No registered phone matches sale.imei.');
+  assert.equal(describeFailure(answer(500, {}), rejected), 'Phone not registered. The API answered 500');
+  assert.equal(describeFailure(answer(404, '<html>')), 'The API answered 404');
+  assert.equal(describeFailure(answer(400, { error: 'Bad phone 250780000001' })), 'The API answered 400: Bad phone ***');
+  assert.equal(describeFailure({ code: 'ECONNREFUSED' }), 'No answer (ECONNREFUSED)');
+});
+
+test('dates for raw queries are in UTC, whatever the time zone of the computer', async () => {
+  const { utcSql } = await import('../src/utils/request.js');
+  const { parseRange } = await import('../src/services/adminService.js');
+  assert.equal(utcSql(parseRange({ from: '2026-12-09', to: '2026-12-09' }).start), '2026-12-08 22:00:00.000');
+});
+
+test('API docs list every endpoint, and nothing else', async () => {
+  const { default: docs } = await import('../src/docs/openapi.js');
+  const { default: admin } = await import('../src/routes/admin-routes.js');
+  const { default: agent } = await import('../src/routes/macyemacye-routes.js');
+  const real = [[admin, '/api/macyemacye-admin'], [agent, '/api/macyemacye']].flatMap(([router, base]) =>
+    router.stack.filter((l) => l.route).flatMap(({ route }) =>
+      Object.keys(route.methods).map((m) => `${m} ${base}${route.path.replace(/:(\w+)/g, '{$1}')}`)));
+  const { THIRD_PARTY_PATH } = await import('../src/docs/thirdParty.js');
+  const documented = Object.entries(docs.paths).filter(([path]) => path !== THIRD_PARTY_PATH).flatMap(([path, methods]) => Object.keys(methods).map((m) => `${m} ${path}`));
+  assert.deepEqual(documented.sort(), [...real, 'get /health'].sort());
 });

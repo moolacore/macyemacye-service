@@ -24,6 +24,13 @@ export default {
     linkSecret: process.env.INTELLIGRA_LINK_SECRET || '',
     useMock: process.env.INTELLIGRA_USE_MOCK === 'true',
   },
+  // The third-party API that is told about each sale. Nothing is sent while the URL is empty.
+  // A new target name starts again with every sale, so use a different one for each API.
+  notifications: {
+    url: process.env.NOTIFICATION_URL || '',
+    key: process.env.NOTIFICATION_KEY || '',
+    target: process.env.NOTIFICATION_TARGET || 'default',
+  },
   agentAliases: parseAgentAliases(process.env.AGENT_ID_ALIASES),
   syncCron: process.env.SALES_SYNC_CRON || '*/5 * * * *',
 };

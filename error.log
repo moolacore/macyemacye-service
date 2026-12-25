@@ -467,3 +467,12 @@
 {"error":"ER_NO_SUCH_TABLE","flowId":null,"level":"error","message":"Could not save step log","service":"macyemacye-service","step":"sync_finished","timestamp":"2026-12-10T07:59:30.233Z"}
 {"error":"ER_NO_SUCH_TABLE","flowId":null,"level":"error","message":"Could not save step log","service":"macyemacye-service","step":"sync_started","timestamp":"2026-12-10T07:59:37.980Z"}
 {"error":"ER_NO_SUCH_TABLE","flowId":null,"level":"error","message":"Could not save step log","service":"macyemacye-service","step":"sync_finished","timestamp":"2026-12-10T07:59:38.274Z"}
+{"error":"PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED","flowId":null,"level":"error","message":"Could not save step log","service":"macyemacye-service","step":"sync_started","timestamp":"2026-12-24T15:34:44.284Z"}
+{"error":"PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED","flowId":null,"level":"error","message":"Could not save step log","service":"macyemacye-service","step":"sync_failed","timestamp":"2026-12-24T15:34:45.380Z"}
+{"error":"PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED","level":"error","message":"Could not record sync","service":"macyemacye-service","timestamp":"2026-12-24T15:34:45.382Z"}
+{"error":"PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED","flowId":null,"level":"error","message":"Could not save step log","service":"macyemacye-service","step":"sync_started","timestamp":"2026-12-24T15:35:00.304Z"}
+{"error":"PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED","flowId":null,"level":"error","message":"Could not save step log","service":"macyemacye-service","step":"sync_failed","timestamp":"2026-12-24T15:35:00.560Z"}
+{"error":"PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED","level":"error","message":"Could not record sync","service":"macyemacye-service","timestamp":"2026-12-24T15:35:00.562Z"}
+{"error":"ER_NO_SUCH_TABLE","flowId":null,"level":"error","message":"Could not save step log","service":"macyemacye-service","step":"sync_started","timestamp":"2026-12-24T15:36:56.352Z"}
+{"error":"ER_NO_SUCH_TABLE","flowId":null,"level":"error","message":"Could not save step log","service":"macyemacye-service","step":"sync_failed","timestamp":"2026-12-24T15:36:56.725Z"}
+{"error":"ER_NO_SUCH_TABLE","level":"error","message":"Could not record sync","service":"macyemacye-service","timestamp":"2026-12-24T15:36:56.726Z"}
