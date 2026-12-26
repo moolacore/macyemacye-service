@@ -167,3 +167,12 @@ test('API docs list every endpoint, and nothing else', async () => {
   const documented = Object.entries(docs.paths).filter(([path]) => path !== THIRD_PARTY_PATH).flatMap(([path, methods]) => Object.keys(methods).map((m) => `${m} ${path}`));
   assert.deepEqual(documented.sort(), [...real, 'get /health'].sort());
 });
+
+test('DDIN receives the higher amount above the monthly limit', async () => {
+  const { ddinReceives } = await import('../src/services/commissionRules.js');
+  const rows = (tierMode) => [1, 2, 3, 4].map((saleId) => ({
+    saleId, month: saleId === 4 ? '2027-01' : '2026-12', volumeGroup: 'rimo plus', tierMode, tierLimit: 2, ddinUpTo: '100.00', ddinAbove: '150.00',
+  }));
+  assert.deepEqual([...ddinReceives(rows('all')).values()], [150, 150, 150, 100]);
+  assert.deepEqual([...ddinReceives(rows('extra')).values()], [100, 100, 150, 100]);
+});

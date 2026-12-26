@@ -40,3 +40,20 @@ export const teamProblem = ({ userId, role, championId, tcId, fromDate }) => {
   if (!isDay(fromDate)) return 'fromDate must be a date like 2026-12-01.';
   return null;
 };
+
+// What DDIN receives per sale: a Map of saleId to amount. Rows must be oldest first.
+// Devices with the same volumeGroup are counted together per month.
+// tierMode all: the higher amount is for every unit of the month. extra: only for units after the limit.
+export const ddinReceives = (rows) => {
+  const groupOf = (row) => `${row.month}|${row.volumeGroup}`;
+  const units = new Map();
+  const positions = rows.map((row) => {
+    const position = (units.get(groupOf(row)) ?? 0) + 1;
+    units.set(groupOf(row), position);
+    return position;
+  });
+  return new Map(rows.map((row, i) => {
+    const count = row.tierMode === 'extra' ? positions[i] : units.get(groupOf(row));
+    return [row.saleId, Number(count > row.tierLimit ? row.ddinAbove : row.ddinUpTo)];
+  }));
+};

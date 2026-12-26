@@ -8,7 +8,7 @@ import SellerTeam from '../models/SellerTeam.js';
 import StepLog from '../models/StepLog.js';
 import logger from '../utils/logger.js';
 import { utcSql } from '../utils/request.js';
-import { AMOUNT_FIELDS } from './commissionRules.js';
+import { AMOUNT_FIELDS, ddinReceives } from './commissionRules.js';
 
 const { useMock } = config.intelligra;
 const num = (v) => Number(v || 0);
@@ -62,16 +62,36 @@ const SHARES = `(
   WHERE s.isMock = :isMock AND ${HAS_TC}
 )`;
 
-// What DDIN receives per sale. Devices with the same volumeGroup are counted together.
-// tierMode all: the higher amount is for every unit of the month. extra: only for units after the limit.
-const MONTH_GROUP = `PARTITION BY DATE_FORMAT(${KIGALI_TIME}, '%Y-%m'), r.volumeGroup`;
-const DDIN_RECEIVES = `(
-  SELECT v.saleId, IF(IF(v.tierMode = 'extra', v.position, v.units) > v.tierLimit, v.ddinAbove, v.ddinUpTo) amount
-  FROM (SELECT s.id saleId, r.tierMode, r.tierLimit, r.ddinAbove, r.ddinUpTo,
-          COUNT(*) OVER (${MONTH_GROUP}) units,
-          ROW_NUMBER() OVER (${MONTH_GROUP} ORDER BY ${SALE_TIME}, s.id) position
-        FROM macyemacye_sales s ${RULE_JOIN} WHERE s.isMock = :isMock) v
-)`;
+// Every sale with a rule, oldest first, with its seller row's DDIN share and what is paid out for it.
+// The month's units are counted in ddinReceives, not with OVER (...), which needs MySQL 8.
+const DDIN_ROWS = `SELECT s.id saleId, DATE_FORMAT(${KIGALI_TIME}, '%Y-%m') month, LOWER(r.volumeGroup) volumeGroup,
+    r.tierMode, r.tierLimit, r.ddinUpTo, r.ddinAbove, c.id commissionId, c.ddinAmount, p.amount paidOut
+  FROM macyemacye_sales s ${RULE_JOIN}
+  LEFT JOIN macyemacye_commissions c ON c.saleId = s.id AND c.role = 'seller' AND c.agentRate IS NULL
+  LEFT JOIN (SELECT saleId, SUM(IF(status = 'rejected', 0, agentAmount)) amount FROM macyemacye_commissions GROUP BY saleId) p ON p.saleId = s.id
+  WHERE s.isMock = :isMock ORDER BY ${SALE_TIME}, s.id`;
+const UPDATE_BATCH = 1000;
+
+const updateDdinShares = async (transaction) => {
+  const rows = await sequelize.query(DDIN_ROWS, { replacements: { isMock: useMock }, type: QueryTypes.SELECT, transaction });
+  const received = ddinReceives(rows);
+  // Few different amounts, so one update per amount.
+  const changes = new Map();
+  for (const row of rows) {
+    if (!row.commissionId) continue;
+    const share = (received.get(row.saleId) - num(row.paidOut)).toFixed(2);
+    if (Number(share) === num(row.ddinAmount)) continue;
+    if (!changes.has(share)) changes.set(share, []);
+    changes.get(share).push(row.commissionId);
+  }
+  for (const [share, ids] of changes) {
+    for (let i = 0; i < ids.length; i += UPDATE_BATCH) {
+      await sequelize.query('UPDATE macyemacye_commissions SET ddinAmount = :share WHERE id IN (:ids)', {
+        replacements: { share, ids: ids.slice(i, i + UPDATE_BATCH) }, transaction,
+      });
+    }
+  }
+};
 
 // Gives every sale its commissions, following the admin's rules. Safe to run again.
 // Only unpaid commissions follow a corrected sale, team or rule. Commissions already pending,
@@ -105,13 +125,7 @@ export const syncCommissions = () => sequelize.transaction(async (transaction) =
   // DDIN's share is kept on the seller's row. It follows the month's volume even after the
   // seller is paid, because the volume is only final when the month ends.
   // DDIN keeps the amount of a rejected commission.
-  await run(
-    `UPDATE macyemacye_commissions c
-     JOIN ${DDIN_RECEIVES} d ON d.saleId = c.saleId
-     JOIN (SELECT saleId, SUM(IF(status = 'rejected', 0, agentAmount)) amount FROM macyemacye_commissions GROUP BY saleId) p ON p.saleId = c.saleId
-     SET c.ddinAmount = d.amount - p.amount
-     WHERE c.role = 'seller' AND c.agentRate IS NULL AND c.ddinAmount <> d.amount - p.amount`,
-  );
+  await updateDdinShares(transaction);
 });
 
 // Applies a saved change now. If that fails, the next sales sync applies it.
